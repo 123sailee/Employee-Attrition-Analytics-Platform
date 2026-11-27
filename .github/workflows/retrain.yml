@@ -1,0 +1,38 @@
+name: Automated Attrition Model Retraining
+
+on:
+  schedule:
+    - cron: "0 2 1 * *"
+  workflow_dispatch:
+
+jobs:
+  retrain:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install scikit-learn pandas numpy joblib
+      - run: |
+          python -c "
+          import pandas as pd
+          from sklearn.model_selection import train_test_split
+          from sklearn.preprocessing import StandardScaler, OneHotEncoder
+          from sklearn.compose import ColumnTransformer
+          from sklearn.pipeline import Pipeline
+          from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
+          from sklearn.metrics import roc_auc_score
+          df = pd.read_csv('WA_Fn-UseC_-HR-Employee-Attrition.csv')
+          df['Attrition'] = df['Attrition'].map({'Yes': 1, 'No': 0})
+          X = df.drop(columns=['EmployeeCount', 'EmployeeNumber', 'Over18', 'StandardHours', 'Attrition'])
+          y = df['Attrition']
+          cat_cols = X.select_dtypes(include=['object']).columns.tolist()
+          num_cols = X.select_dtypes(exclude=['object']).columns.tolist()
+          prep = ColumnTransformer([('num', StandardScaler(), num_cols), ('cat', OneHotEncoder(handle_unknown='ignore', sparse_output=False), cat_cols)])
+          X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.2, stratify=y, random_state=42)
+          pipe = Pipeline([('prep', prep), ('model', LinearDiscriminantAnalysis())]).fit(X_tr, y_tr)
+          auc = roc_auc_score(y_te, pipe.predict_proba(X_te)[:, 1])
+          assert auc >= 0.75, f'Drift alert: AUC {auc:.4f}'
+          print(f'Retraining passed! ROC-AUC: {auc:.4f}')
+          "
